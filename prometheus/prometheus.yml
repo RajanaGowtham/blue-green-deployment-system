@@ -1,0 +1,92 @@
+# =============================================================================
+# Prometheus Configuration - Blue-Green Deployment Platform
+# =============================================================================
+# Central monitoring configuration for scraping metrics from all platform
+# components including application instances, infrastructure exporters,
+# and the reverse proxy.
+# =============================================================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+  external_labels:
+    cluster: 'blue-green-platform'
+    monitor: 'platform-monitor'
+
+# -----------------------------------------------------------------------------
+# Rule Files
+# -----------------------------------------------------------------------------
+rule_files:
+  - "rules/*.yml"
+
+# -----------------------------------------------------------------------------
+# Alertmanager Integration
+# -----------------------------------------------------------------------------
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+      timeout: 10s
+
+# -----------------------------------------------------------------------------
+# Scrape Configurations
+# -----------------------------------------------------------------------------
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+
+  # Blue environment application metrics
+  - job_name: 'blue-app'
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+    static_configs:
+      - targets: ['blue:8000']
+        labels:
+          environment: 'blue'
+          service: 'application'
+
+  # Green environment application metrics
+  - job_name: 'green-app'
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+    static_configs:
+      - targets: ['green:8000']
+        labels:
+          environment: 'green'
+          service: 'application'
+
+  # Node Exporter - host-level hardware and OS metrics
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          service: 'node-exporter'
+
+  # cAdvisor - container-level resource usage metrics
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          service: 'cadvisor'
+
+  # Nginx Exporter - reverse proxy metrics
+  - job_name: 'nginx'
+    static_configs:
+      - targets: ['nginx-exporter:9113']
+        labels:
+          service: 'nginx'
+
+  # Host-local Blue & Green clusters (when run outside Compose via devops_stack.py)
+  - job_name: 'host-clusters'
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+    static_configs:
+      - targets: ['host.docker.internal:8001', 'host.docker.internal:8002']
+        labels:
+          service: 'application-host'

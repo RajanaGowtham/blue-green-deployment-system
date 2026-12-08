@@ -1,0 +1,76 @@
+# =============================================================================
+# .dockerignore — Files excluded from Docker build context
+# =============================================================================
+
+# Version control
+.git
+.gitignore
+.gitattributes
+
+# IDE / editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Documentation (not needed in container)
+docs/
+*.md
+!README.md
+LICENSE
+
+# CI/CD and infrastructure (not needed in container)
+.github/
+jenkins/
+terraform/
+ansible/
+nagios/
+
+# Docker files (prevent recursive context)
+docker/Dockerfile*
+docker-compose*.yml
+
+# Monitoring configs (mounted as volumes, not baked in)
+prometheus/
+grafana/
+nginx/
+
+# Release DB data
+release-db/
+
+# OS files
+.DS_Store
+Thumbs.db
+*.log
+
+# Environment files with secrets
+.env
+.env.*
+!.env.example
+
+# Test files
+tests/

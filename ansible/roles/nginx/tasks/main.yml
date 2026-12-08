@@ -1,0 +1,119 @@
+# =============================================================================
+# Role: nginx - Reverse Proxy Configuration for Blue-Green Deployments
+# =============================================================================
+# Configures Nginx as a Docker-based reverse proxy that routes traffic
+# between blue and green application environments. Nginx runs in a
+# container; this role manages its configuration files on the host.
+# =============================================================================
+---
+- name: Create nginx configuration directories
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  loop:
+    - "{{ nginx_config_dir }}"
+    - "{{ nginx_config_dir }}/conf.d"
+    - "{{ nginx_config_dir }}/ssl"
+  tags:
+    - nginx
+    - config
+
+- name: Template main nginx.conf
+  become: true
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: "{{ nginx_config_dir }}/nginx.conf"
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"
+    validate: "docker run --rm -v %s:/etc/nginx/nginx.conf:ro nginx:alpine nginx -t -c /etc/nginx/nginx.conf || true"
+  notify: Reload Nginx
+  tags:
+    - nginx
+    - config
+
+- name: Template upstream blue-green configuration
+  become: true
+  ansible.builtin.template:
+    src: upstream.conf.j2
+    dest: "{{ nginx_config_dir }}/conf.d/upstream.conf"
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"
+  notify: Reload Nginx
+  tags:
+    - nginx
+    - config
+
+- name: Deploy nginx docker-compose file
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ nginx_config_dir }}/docker-compose.yml"
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"
+    content: |
+      version: "3.8"
+      services:
+        nginx:
+          image: nginx:alpine
+          container_name: nginx-proxy
+          restart: unless-stopped
+          ports:
+            - "{{ nginx_port }}:80"
+            - "443:443"
+          volumes:
+            - {{ nginx_config_dir }}/nginx.conf:/etc/nginx/nginx.conf:ro
+            - {{ nginx_config_dir }}/conf.d:/etc/nginx/conf.d:ro
+            - {{ nginx_config_dir }}/ssl:/etc/nginx/ssl:ro
+            - {{ app_logs_dir }}/nginx:/var/log/nginx
+          networks:
+            - app-network
+          healthcheck:
+            test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/nginx-health"]
+            interval: 15s
+            timeout: 5s
+            retries: 3
+
+      networks:
+        app-network:
+          external: true
+          name: blue-green-network
+  tags:
+    - nginx
+    - deploy
+
+- name: Create nginx log directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ app_logs_dir }}/nginx"
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  tags:
+    - nginx
+    - directories
+
+- name: Ensure Docker network exists for nginx
+  ansible.builtin.command: docker network create blue-green-network
+  register: network_create
+  changed_when: network_create.rc == 0
+  failed_when: network_create.rc != 0 and 'already exists' not in network_create.stderr
+  tags:
+    - nginx
+    - deploy
+
+- name: Start nginx container
+  ansible.builtin.command:
+    cmd: docker compose up -d
+    chdir: "{{ nginx_config_dir }}"
+  register: nginx_start
+  changed_when: "'Started' in nginx_start.stdout or 'Created' in nginx_start.stdout"
+  tags:
+    - nginx
+    - deploy

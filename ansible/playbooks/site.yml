@@ -1,0 +1,43 @@
+---
+- name: Master Infrastructure & Blue-Green Orchestration Playbook
+  hosts: app_servers
+  become: yes
+  vars:
+    app_dir: /opt/cloud-release-platform
+    deploy_env: "{{ deploy_env | default('blue') }}"
+    app_version: "{{ app_version | default('1.0.0') }}"
+
+  tasks:
+    - name: Ensure target application directories exist
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - "{{ app_dir }}"
+        - "{{ app_dir }}/nginx/conf.d"
+
+    - name: Template active Nginx routing configuration
+      template:
+        src: "{{ playbook_dir }}/../roles/nginx/templates/upstream.conf.j2"
+        dest: "{{ app_dir }}/nginx/conf.d/upstream-active.conf"
+      notify: Reload Nginx
+
+    - name: Pull or build latest Docker image
+      shell: |
+        docker pull "{{ ecr_registry | default('') }}/cloud-release-platform:{{ app_version }}" || true
+
+    - name: Deploy Candidate Container using Compose
+      shell: |
+        cd {{ app_dir }}
+        docker-compose up -d {{ deploy_env }}
+
+    - name: Await candidate container stabilization
+      wait_for:
+        port: "{{ 8001 if deploy_env == 'blue' else 8002 }}"
+        delay: 3
+        timeout: 60
+
+  handlers:
+    - name: Reload Nginx
+      shell: docker exec nginx-proxy nginx -s reload || true

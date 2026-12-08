@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Blue-Green Release Platform — Control Plane</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-glass.css') }}">
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Left Side Navbar -->
+    <aside id="sidenav" class="sidenav">
+      <div>
+        <div class="sidenav-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span class="brand-mark__b"></span>
+            <span class="brand-mark__g"></span>
+          </div>
+          <div>
+            <span class="brand-name">Release Platform</span>
+            <span class="brand-tag">Blue-Green Control Plane</span>
+          </div>
+        </div>
+
+        <nav class="sidenav-nav" aria-label="Primary Navigation">
+          <div class="nav-section-label">Control Plane</div>
+          <button class="nav-item active" data-view="overview" onclick="switchView('overview')">
+            <span class="nav-dot nav-dot--white"></span>Overview
+          </button>
+          <button class="nav-item" data-view="deploy" onclick="switchView('deploy')">
+            <span class="nav-dot nav-dot--green"></span>Deploy &amp; Smoke Gate
+          </button>
+          <button class="nav-item" data-view="traffic" onclick="switchView('traffic')">
+            <span class="nav-dot nav-dot--blue"></span>Traffic &amp; Load Burst
+          </button>
+
+          <div class="nav-section-label">Runtime &amp; Infra</div>
+          <button class="nav-item" data-view="toolchain" onclick="switchView('toolchain')">
+            <span class="nav-dot nav-dot--blue"></span>Docker, Jenkins &amp; Ops
+          </button>
+          <button class="nav-item" data-view="clusters" onclick="switchView('clusters')">
+            <span class="nav-dot nav-dot--blue"></span>Clusters &amp; Faults
+          </button>
+          <button class="nav-item" data-view="terraform" onclick="switchView('terraform')">
+            <span class="nav-dot nav-dot--blue"></span>Terraform IaC
+          </button>
+          <button class="nav-item" data-view="ansible" onclick="switchView('ansible')">
+            <span class="nav-dot nav-dot--green"></span>Ansible Automation
+          </button>
+          <button class="nav-item" data-view="infra" onclick="switchView('infra')">
+            <span class="nav-dot nav-dot--white"></span>Nginx, Metrics &amp; Health
+          </button>
+          <button class="nav-item" data-view="audit" onclick="switchView('audit')">
+            <span class="nav-dot nav-dot--white"></span>Audit History
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidenav-footer">
+        <div class="mini-cluster-row">
+          <span class="dot-status"><i id="nav-blue-dot" class="dot--blue"></i>Blue :8001</span>
+          <a href="{{ blue_url }}/" target="_blank" rel="noopener" class="mono" style="color:var(--blue-bright);">Open</a>
+        </div>
+        <div class="mini-cluster-row">
+          <span class="dot-status"><i id="nav-green-dot" class="dot--green"></i>Green :8002</span>
+          <a href="{{ green_url }}/" target="_blank" rel="noopener" class="mono" style="color:var(--green-bright);">Open</a>
+        </div>
+        <div class="mini-cluster-row">
+          <span class="dot-status"><i class="dot--blue"></i>Router :{{ router_port }}</span>
+          <a href="http://localhost:{{ router_port }}/" target="_blank" rel="noopener" class="mono" style="color:var(--white);">Live</a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Main Shell (Header + Workspace + Footer) -->
+    <div class="main-column">
+      <!-- Minimal Header -->
+      <header class="app-header">
+        <div class="header-left">
+          <button class="menu-toggle" onclick="toggleSidebar()" aria-label="Toggle menu">&#9776;</button>
+          <div>
+            <div id="header-view-title" class="header-title">Overview</div>
+            <div class="header-sub">Zero-downtime traffic orchestration on ports :{{ dashboard_port }} &amp; :{{ router_port }}</div>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <span id="mode-pill" class="mode-pill mode-pill--blue">
+            <span id="mode-label">100% BLUE</span>
+          </span>
+
+          <label class="toggle-pill" title="Automatically shifts 100% traffic to sibling cluster on repeated health failures">
+            <input id="cb-toggle" type="checkbox" checked onchange="toggleCircuitBreaker(this.checked)">
+            <span>Auto-Rollback</span>
+          </label>
+
+          <a class="btn btn--sm" href="http://localhost:{{ router_port }}/" target="_blank" rel="noopener">
+            Router :{{ router_port }}
+          </a>
+
+          <button class="btn btn--danger btn--sm" onclick="triggerEmergencyRollback()">
+            Emergency Rollback
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace Views -->
+      <main class="workspace">
+        <!-- VIEW 1: OVERVIEW -->
+        <section id="view-overview" class="view-panel active">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Live Traffic Routing &amp; Canary Split</h2>
+                <p class="card-desc">Router port :{{ router_port }} balancing Blue (:8001) &amp; Green (:8002)</p>
+              </div>
+              <span id="slider-readout" class="badge badge--blue">Blue 100% / Green 0%</span>
+            </div>
+
+            <div class="flow-bars">
+              <div>
+                <div class="flow-label">
+                  <span style="color:var(--blue-bright);">Blue Cluster (:8001)</span>
+                  <span id="pipe-blue-pct" class="mono">100%</span>
+                </div>
+                <div class="flow-track"><div id="pipe-blue-bar" class="flow-fill-blue" style="width:100%;"></div></div>
+              </div>
+              <div>
+                <div class="flow-label">
+                  <span style="color:var(--green-bright);">Green Cluster (:8002)</span>
+                  <span id="pipe-green-pct" class="mono">0%</span>
+                </div>
+                <div class="flow-track"><div id="pipe-green-bar" class="flow-fill-green" style="width:0%;"></div></div>
+              </div>
+            </div>
+
+            <div class="canary-bar">
+              <div class="btn-row">
+                <button class="btn btn--blue btn--sm" onclick="applyTrafficSplit(100, 'Cutover to 100% BLUE')">100% Blue</button>
+                <button class="btn btn--sm" onclick="applyTrafficSplit(75, 'Canary 75% Blue / 25% Green')">75 / 25</button>
+                <button class="btn btn--sm" onclick="applyTrafficSplit(50, 'Balanced 50% / 50% Split')">50 / 50</button>
+                <button class="btn btn--sm" onclick="applyTrafficSplit(25, 'Canary 25% Blue / 75% Green')">25 / 75</button>
+                <button class="btn btn--green btn--sm" onclick="applyTrafficSplit(0, 'Cutover to 100% GREEN')">100% Green</button>
+              </div>
+
+              <div class="slider-group">
+                <span class="mono" style="font-size:0.74rem;color:var(--blue-bright);">B</span>
+                <input id="split-slider" class="slider" type="range" min="0" max="100" value="100" oninput="updateSliderPreview(this.value)">
+                <span class="mono" style="font-size:0.74rem;color:var(--green-bright);">G</span>
+                <button class="btn btn--white btn--sm" onclick="applyTrafficSplit(document.getElementById('split-slider').value, 'Custom slider canary split')">Apply Split</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dual Cluster Summary Cards -->
+          <div class="grid-2">
+            <article class="card card--blue">
+              <div class="card-head">
+                <span class="card-title" style="color:var(--blue-bright);">Blue Environment (:8001)</span>
+                <span id="blue-status-chip" class="badge badge--ok">HEALTHY</span>
+              </div>
+              <div class="grid-4" style="margin-bottom:14px;">
+                <div class="stat-box"><div class="stat-label">Version</div><div id="blue-ver" class="stat-val">1.0.0</div></div>
+                <div class="stat-box"><div class="stat-label">Commit</div><div id="blue-commit" class="stat-val">—</div></div>
+                <div class="stat-box"><div class="stat-label">Latency</div><div id="blue-lat" class="stat-val">0ms</div></div>
+                <div class="stat-box"><div class="stat-label">Requests</div><div id="blue-reqs" class="stat-val">0</div></div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn--blue btn--sm" onclick="runSmoke('blue')">Smoke Check</button>
+                <button class="btn btn--danger btn--sm" onclick="triggerFault('blue', 'fail')">Simulate Failure</button>
+                <button class="btn btn--green btn--sm" onclick="triggerFault('blue', 'recover')">Recover</button>
+                <a class="btn btn--sm" href="{{ blue_url }}/" target="_blank" rel="noopener">Open Node</a>
+              </div>
+            </article>
+
+            <article class="card card--green">
+              <div class="card-head">
+                <span class="card-title" style="color:var(--green-bright);">Green Environment (:8002)</span>
+                <span id="green-status-chip" class="badge badge--ok">HEALTHY</span>
+              </div>
+              <div class="grid-4" style="margin-bottom:14px;">
+                <div class="stat-box"><div class="stat-label">Version</div><div id="green-ver" class="stat-val">2.0.0</div></div>
+                <div class="stat-box"><div class="stat-label">Commit</div><div id="green-commit" class="stat-val">—</div></div>
+                <div class="stat-box"><div class="stat-label">Latency</div><div id="green-lat" class="stat-val">0ms</div></div>
+                <div class="stat-box"><div class="stat-label">Requests</div><div id="green-reqs" class="stat-val">0</div></div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn--green btn--sm" onclick="runSmoke('green')">Smoke Check</button>
+                <button class="btn btn--danger btn--sm" onclick="triggerFault('green', 'fail')">Simulate Failure</button>
+                <button class="btn btn--green btn--sm" onclick="triggerFault('green', 'recover')">Recover</button>
+                <a class="btn btn--sm" href="{{ green_url }}/" target="_blank" rel="noopener">Open Node</a>
+              </div>
+            </article>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Recent Audit Events</h2>
+                <p class="card-desc">Latest cutovers, smoke verifications &amp; circuit-breaker actions</p>
+              </div>
+              <button class="btn btn--sm" onclick="switchView('audit')">View Full History</button>
+            </div>
+            <div id="overview-audit-list" class="list-stack"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: DEPLOY & SMOKE GATE -->
+        <section id="view-deploy" class="view-panel">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Stage Release &amp; Progressive Canary</h2>
+                  <p class="card-desc">Stage version artifact onto standby &amp; validate before promoting</p>
+                </div>
+              </div>
+
+              <div class="form-grid">
+                <div class="field">
+                  <label for="deploy-target">Target Environment</label>
+                  <select id="deploy-target" class="select">
+                    <option value="green" selected>Green Candidate (:8002)</option>
+                    <option value="blue">Blue Production (:8001)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="deploy-version">Release Version</label>
+                  <input id="deploy-version" class="input" type="text" value="2.1.0">
+                </div>
+                <div class="field">
+                  <label for="deploy-commit">Git Commit SHA (optional)</label>
+                  <input id="deploy-commit" class="input" type="text" placeholder="e.g. a4f9c21">
+                </div>
+                <div class="field">
+                  <label for="deploy-canary-pct">Canary Traffic (%)</label>
+                  <input id="deploy-canary-pct" class="input" type="number" min="5" max="100" value="25">
+                </div>
+              </div>
+
+              <div class="btn-row">
+                <button class="btn btn--blue" onclick="stageRelease(false)">Stage + Canary (%)</button>
+                <button class="btn btn--green" onclick="stageRelease(true)">Stage + 100% Promote</button>
+                <button class="btn btn--white" onclick="startProgressiveRollout()">Auto Rollout (10% &rarr; 50% &rarr; 100%)</button>
+              </div>
+
+              <div style="margin-top:16px;">
+                <div class="stat-label">Progressive Rollout Progress: <span id="rollout-phase" class="mono" style="color:var(--white);">idle</span></div>
+                <div id="rollout-steps" class="list-stack" style="margin-top:8px;"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Pre-Flight Smoke Test Matrix</h2>
+                  <p class="card-desc">Live 5-endpoint verification gate (/, /health, /version, /metrics, /api/status)</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--blue btn--sm" onclick="runSmoke('blue')">Test Blue</button>
+                  <button class="btn btn--green btn--sm" onclick="runSmoke('green')">Test Green</button>
+                </div>
+              </div>
+              <div id="smoke-results" class="list-stack"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: TRAFFIC & LOAD -->
+        <section id="view-traffic" class="view-panel">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Live Latency &amp; Load Burst</h2>
+                  <p class="card-desc">Blue ms (cyan) vs Green ms (emerald) from real health probes</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--blue btn--sm" onclick="runLoadBurst(20)">20 Probes</button>
+                  <button class="btn btn--green btn--sm" onclick="runLoadBurst(50)">50 Probes</button>
+                </div>
+              </div>
+
+              <div class="chart-wrap" style="margin-bottom:14px;">
+                <canvas id="latency-chart"></canvas>
+              </div>
+
+              <div class="grid-4">
+                <div class="stat-box"><div class="stat-label">Blue Hits</div><div id="load-blue" class="stat-val" style="color:var(--blue-bright);">0</div></div>
+                <div class="stat-box"><div class="stat-label">Green Hits</div><div id="load-green" class="stat-val" style="color:var(--green-bright);">0</div></div>
+                <div class="stat-box"><div class="stat-label">2xx OK</div><div id="load-ok" class="stat-val">0/0</div></div>
+                <div class="stat-box"><div class="stat-label">P95 Latency</div><div id="load-p95" class="stat-val">0ms</div></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Live Routed Output (/live &rarr; :{{ router_port }})</h2>
+                  <p id="preview-meta" class="card-desc">Inspect which cluster serves a routed HTTP request</p>
+                </div>
+                <button class="btn btn--white btn--sm" onclick="refreshLivePreview()">Send Routed Request</button>
+              </div>
+              <iframe id="live-preview-frame" class="preview-iframe" src="/live" title="Routed Output"></iframe>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: CLUSTERS & FAULTS -->
+        <section id="view-clusters" class="view-panel">
+          <div class="grid-2">
+            <div class="card card--blue">
+              <div class="card-head">
+                <h2 class="card-title" style="color:var(--blue-bright);">Blue Cluster Telemetry &amp; Chaos</h2>
+                <span id="blue-err-badge" class="badge badge--blue">0% Err</span>
+              </div>
+              <div class="grid-4" style="margin-bottom:12px;">
+                <div class="stat-box"><div class="stat-label">Uptime</div><div id="blue-uptime" class="stat-val">0s</div></div>
+                <div class="stat-box"><div class="stat-label">Error Rate</div><div id="blue-err" class="stat-val">0%</div></div>
+                <div class="stat-box"><div class="stat-label">Injected Delay</div><div id="blue-delay" class="stat-val">0ms</div></div>
+                <div class="stat-box"><div class="stat-label">Prom Scrapes</div><div id="blue-prom" class="stat-val">0</div></div>
+              </div>
+              <div class="btn-row" style="margin-bottom:14px;">
+                <button class="btn btn--danger btn--sm" onclick="triggerFault('blue', 'fail')">Fail Node (503)</button>
+                <button class="btn btn--green btn--sm" onclick="triggerFault('blue', 'recover')">Recover</button>
+                <button class="btn btn--sm" onclick="triggerFault('blue', 'latency', 350)">+350ms Delay</button>
+                <button class="btn btn--sm" onclick="triggerFault('blue', 'reset')">Reset Stats</button>
+              </div>
+              <div class="stat-label" style="margin-bottom:6px;">Recent HTTP Traces</div>
+              <div id="blue-traces" class="list-stack"></div>
+            </div>
+
+            <div class="card card--green">
+              <div class="card-head">
+                <h2 class="card-title" style="color:var(--green-bright);">Green Cluster Telemetry &amp; Chaos</h2>
+                <span id="green-err-badge" class="badge badge--ok">0% Err</span>
+              </div>
+              <div class="grid-4" style="margin-bottom:12px;">
+                <div class="stat-box"><div class="stat-label">Uptime</div><div id="green-uptime" class="stat-val">0s</div></div>
+                <div class="stat-box"><div class="stat-label">Error Rate</div><div id="green-err" class="stat-val">0%</div></div>
+                <div class="stat-box"><div class="stat-label">Injected Delay</div><div id="green-delay" class="stat-val">0ms</div></div>
+                <div class="stat-box"><div class="stat-label">Prom Scrapes</div><div id="green-prom" class="stat-val">0</div></div>
+              </div>
+              <div class="btn-row" style="margin-bottom:14px;">
+                <button class="btn btn--danger btn--sm" onclick="triggerFault('green', 'fail')">Fail Node (503)</button>
+                <button class="btn btn--green btn--sm" onclick="triggerFault('green', 'recover')">Recover</button>
+                <button class="btn btn--sm" onclick="triggerFault('green', 'latency', 350)">+350ms Delay</button>
+                <button class="btn btn--sm" onclick="triggerFault('green', 'reset')">Reset Stats</button>
+              </div>
+              <div class="stat-label" style="margin-bottom:6px;">Recent HTTP Traces</div>
+              <div id="green-traces" class="list-stack"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: INFRASTRUCTURE, NGINX & HEALTH -->
+        <section id="view-infra" class="view-panel">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Nginx Upstream Configuration</h2>
+                  <p class="card-desc">Live state of nginx/upstream-active.conf &amp; port :80 ingress</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--blue btn--sm" onclick="syncNginx('blue')">Sync Blue</button>
+                  <button class="btn btn--green btn--sm" onclick="syncNginx('green')">Sync Green</button>
+                  <button class="btn btn--sm" onclick="loadInfraPanel()">Refresh</button>
+                </div>
+              </div>
+              <pre id="nginx-conf-view" class="code-block">Loading nginx config...</pre>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Backend Services &amp; DB Diagnostics</h2>
+                  <p class="card-desc">Real health probes across SQLite, clusters, Spring Boot &amp; DevOps stack</p>
+                </div>
+                <button class="btn btn--sm" onclick="loadInfraPanel()">Re-Probe All</button>
+              </div>
+              <div id="backend-health-list" class="list-stack"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Prometheus Metrics Scrape (/metrics)</h2>
+                <p class="card-desc">Live exposition counters parsed directly from running cluster nodes</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn--blue btn--sm" onclick="loadMetrics('blue')">Scrape Blue</button>
+                <button class="btn btn--green btn--sm" onclick="loadMetrics('green')">Scrape Green</button>
+              </div>
+            </div>
+            <div id="prom-samples-list" class="list-stack"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: AUDIT HISTORY -->
+        <section id="view-audit" class="view-panel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Persistent SQLite Release Audit Log</h2>
+                <p class="card-desc">Every cutover, canary rollout, smoke run, fault injection &amp; rollback</p>
+              </div>
+              <div class="btn-row">
+                <select id="audit-filter" class="select" style="width:190px;" onchange="loadAuditHistory()">
+                  <option value="ALL">All Event Types</option>
+                  <option value="CUTOVER_BLUE">CUTOVER_BLUE</option>
+                  <option value="CUTOVER_GREEN">CUTOVER_GREEN</option>
+                  <option value="CANARY_SPLIT">CANARY_SPLIT</option>
+                  <option value="SMOKE_TEST">SMOKE_TEST</option>
+                  <option value="PROGRESSIVE_COMPLETE">PROGRESSIVE_COMPLETE</option>
+                  <option value="TERRAFORM_PLAN">TERRAFORM_PLAN</option>
+                  <option value="TERRAFORM_VALIDATE">TERRAFORM_VALIDATE</option>
+                  <option value="ANSIBLE_RUN">ANSIBLE_RUN</option>
+                  <option value="AUTO_ROLLBACK">AUTO_ROLLBACK</option>
+                  <option value="EMERGENCY_ROLLBACK">EMERGENCY_ROLLBACK</option>
+                </select>
+                <a class="btn btn--sm" href="/api/history/export">Export JSON</a>
+                <button class="btn btn--danger btn--sm" onclick="clearAuditHistory()">Clear Log</button>
+              </div>
+            </div>
+            <div id="audit-list" class="list-stack" style="max-height:460px;"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 7: TERRAFORM IAC -->
+        <section id="view-terraform" class="view-panel">
+          <div class="card card--blue">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title" style="color:var(--blue-bright);">Terraform AWS Infrastructure-as-Code</h2>
+                <p class="card-desc">Live CLI integration (`terraform.exe`) over VPC, Security Groups, IAM, ECR &amp; EC2</p>
+              </div>
+              <div class="btn-row">
+                <select id="tf-env" class="select" style="width:140px;" onchange="loadTerraform()">
+                  <option value="dev" selected>dev</option>
+                  <option value="prod">prod</option>
+                  <option value="bootstrap">bootstrap</option>
+                </select>
+                <button class="btn btn--blue btn--sm" onclick="runTerraformValidate()">Validate</button>
+                <button class="btn btn--green btn--sm" onclick="runTerraformPlan()">Run Plan</button>
+                <button class="btn btn--sm" onclick="loadTerraform()">Refresh</button>
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="stat-box"><div class="stat-label">CLI Version</div><div id="tf-version" class="stat-val">—</div></div>
+              <div class="stat-box"><div class="stat-label">Workspace Init</div><div id="tf-init" class="stat-val">—</div></div>
+              <div class="stat-box"><div class="stat-label">Modules</div><div id="tf-modules" class="stat-val">0</div></div>
+              <div class="stat-box"><div class="stat-label">State Resources</div><div id="tf-res-count" class="stat-val">0</div></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Live AWS Outputs</h2>
+                <span class="badge badge--blue">terraform output -json</span>
+              </div>
+              <div id="tf-outputs-list" class="list-stack"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Workspace Variables (terraform.tfvars)</h2>
+              </div>
+              <pre id="tf-vars-view" class="code-block">Loading variables...</pre>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Terraform State Explorer</h2>
+                <input id="tf-res-filter" class="input" style="width:200px;" type="text" placeholder="Filter type/name..." oninput="filterTfResources()">
+              </div>
+              <div id="tf-resources-list" class="list-stack"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">CLI Plan / Validate Console</h2>
+              </div>
+              <pre id="tf-console" class="code-block">Click "Validate" or "Run Plan" to execute live Terraform CLI in this workspace.</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 8: ANSIBLE AUTOMATION -->
+        <section id="view-ansible" class="view-panel">
+          <div class="card card--green">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title" style="color:var(--green-bright);">Ansible Configuration &amp; Playbook Automation</h2>
+                <p class="card-desc">Execute deployment playbooks, verify mesh connectivity &amp; sync Blue/Green ingress</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn--blue btn--sm" onclick="runAnsiblePing()">Ad-Hoc Ping All</button>
+                <button class="btn btn--green btn--sm" onclick="executeAnsiblePlaybook()">Run Playbook</button>
+                <button class="btn btn--sm" onclick="loadAnsible()">Reload</button>
+              </div>
+            </div>
+
+            <div class="form-grid" style="margin-bottom:0;">
+              <div class="field">
+                <label for="ans-playbook">Playbook</label>
+                <select id="ans-playbook" class="select" onchange="loadAnsiblePlaybook(this.value)"></select>
+              </div>
+              <div class="field">
+                <label for="ans-env">Target Cluster (deploy_env)</label>
+                <select id="ans-env" class="select">
+                  <option value="blue" selected>blue (:8001)</option>
+                  <option value="green">green (:8002)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ans-version">App Version Override (optional)</label>
+                <input id="ans-version" class="input" type="text" placeholder="e.g. 2.3.0 (leave blank to keep)">
+              </div>
+              <div class="field" style="display:flex;align-items:flex-end;">
+                <label class="toggle-pill" style="width:100%;justify-content:center;padding:9px 12px;">
+                  <input id="ans-sync" type="checkbox" checked>
+                  <span>Sync Router Traffic to Target Cluster</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Playbook Execution Console</h2>
+                <span class="badge badge--ok">PLAY RECAP</span>
+              </div>
+              <pre id="ans-console" class="code-block">Select a playbook and click "Run Playbook" to provision and verify nodes.</pre>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Ad-Hoc Host Reachability (`ansible all -m ping`)</h2>
+              </div>
+              <div id="ans-ping-list" class="list-stack"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Playbook Source YAML</h2>
+              </div>
+              <pre id="ans-yaml-view" class="code-block">Loading playbook...</pre>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title">Inventory &amp; Roles</h2>
+              </div>
+                <pre id="ans-inv-view" class="code-block">Loading inventory...</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 9: REAL TOOLCHAIN OPERATIONS (AWS, DOCKER, JENKINS, PROMETHEUS, GRAFANA, NAGIOS) -->
+        <section id="view-toolchain" class="view-panel">
+          <div class="grid-2">
+            <div class="card card--blue">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title" style="color:var(--blue-bright);">Real Docker Engine &amp; Compose</h2>
+                  <p class="card-desc">Live `docker ps -a`, image builds, container start/stop/restart &amp; logs</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--blue btn--sm" onclick="loadDockerContainers()">Refresh `ps`</button>
+                  <button class="btn btn--green btn--sm" onclick="runDockerCompose('up')">Compose Up</button>
+                  <button class="btn btn--danger btn--sm" onclick="runDockerCompose('down')">Compose Down</button>
+                </div>
+              </div>
+              <div id="docker-containers-list" class="list-stack"></div>
+              <pre id="docker-logs-view" class="code-block" style="margin-top:10px;">Select a container's Logs button to stream real stdout/stderr.</pre>
+            </div>
+
+            <div class="card card--green">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title" style="color:var(--green-bright);">Real AWS Cloud (STS / EC2 / ECR)</h2>
+                  <p class="card-desc">Live resources from connected IAM account &amp; ECR Docker login</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--blue btn--sm" onclick="loadAwsOverview()">Describe EC2/ECR</button>
+                  <button class="btn btn--green btn--sm" onclick="runAwsEcrLogin()">ECR Docker Login</button>
+                </div>
+              </div>
+              <pre id="aws-overview-view" class="code-block">Connect AWS IAM keys/profile on Forkline Home (Tool Connections), then click Describe EC2/ECR.</pre>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Real Jenkins CI/CD Pipelines</h2>
+                  <p class="card-desc">Auto-create job from Jenkinsfile, trigger builds &amp; inspect live console</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--blue btn--sm" onclick="provisionJenkinsJob()">Provision Jenkinsfile</button>
+                  <button class="btn btn--green btn--sm" onclick="triggerJenkinsBuild()">Trigger Build</button>
+                  <button class="btn btn--sm" onclick="loadJenkinsStatus()">Refresh</button>
+                </div>
+              </div>
+              <pre id="jenkins-view" class="code-block">Connect Jenkins URL + API Token on Forkline Home (Tool Connections) to manage live pipelines.</pre>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Real Grafana &amp; Nagios Core</h2>
+                  <p class="card-desc">Provision Grafana datasources/dashboards &amp; inspect Nagios JSON CGI checks</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn--green btn--sm" onclick="provisionGrafanaDashboard()">Provision Grafana</button>
+                  <button class="btn btn--blue btn--sm" onclick="loadNagiosReal()">Poll Nagios</button>
+                  <button class="btn btn--sm" onclick="recheckNagiosHost()">Force Check</button>
+                </div>
+              </div>
+              <pre id="graf-nag-view" class="code-block">Connect Grafana &amp; Nagios accounts on Forkline Home (Tool Connections) to automate provisioning and monitoring.</pre>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Real Prometheus PromQL Runner</h2>
+                <p class="card-desc">Executes queries directly against connected Prometheus TSDB (`/api/v1/query`)</p>
+              </div>
+              <div class="btn-row">
+                <input id="promql-input" class="input" style="width:240px;" type="text" value="up">
+                <button class="btn btn--blue btn--sm" onclick="runRealPromQL()">Run Query</button>
+                <button class="btn btn--sm" onclick="loadRealPromTargets()">Targets</button>
+              </div>
+            </div>
+            <pre id="promql-output" class="code-block">Connect Prometheus URL on Forkline Home (Tool Connections) to execute real PromQL.</pre>
+          </div>
+        </section>
+      </main>
+
+      <!-- Minimal Footer -->
+      <footer class="app-footer">
+        <div>
+          <strong style="color:var(--white);">Blue-Green Release Platform</strong>
+          &nbsp;&bull;&nbsp;
+          <span id="footer-health">Backend: checking...</span>
+        </div>
+        <div class="footer-links mono">
+          <a href="http://localhost:{{ dashboard_port }}/" target="_blank">Console :{{ dashboard_port }}</a>
+          <a href="http://localhost:{{ router_port }}/" target="_blank">Router :{{ router_port }}</a>
+          <a href="{{ blue_url }}/" target="_blank">Blue :8001</a>
+          <a href="{{ green_url }}/" target="_blank">Green :8002</a>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

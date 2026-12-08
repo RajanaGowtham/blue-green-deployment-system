@@ -1,0 +1,263 @@
+# =============================================================================
+# Docker Compose — Cloud Release Platform (Blue-Green Deployment)
+# =============================================================================
+# Usage:
+#   docker-compose up -d          # Start all services
+#   docker-compose up blue green  # Start only app containers
+#   docker-compose down           # Stop and remove containers
+#   docker-compose logs -f blue   # Follow blue container logs
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Blue Application Instance
+  # ---------------------------------------------------------------------------
+  blue:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: app-blue
+    environment:
+      - APP_ENV=blue
+      - APP_VERSION=${APP_VERSION_BLUE:-1.0.0}
+      - GIT_COMMIT=${GIT_COMMIT:-local}
+      - PORT=8000
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "8001:8000"
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.50"
+
+  # ---------------------------------------------------------------------------
+  # Green Application Instance
+  # ---------------------------------------------------------------------------
+  green:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: app-green
+    environment:
+      - APP_ENV=green
+      - APP_VERSION=${APP_VERSION_GREEN:-1.0.0}
+      - GIT_COMMIT=${GIT_COMMIT:-local}
+      - PORT=8000
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "8002:8000"
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.50"
+
+  # ---------------------------------------------------------------------------
+  # Nginx Reverse Proxy / Load Balancer
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: nginx:alpine
+    container_name: nginx-proxy
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/upstream-active.conf:/etc/nginx/upstream-active.conf
+    depends_on:
+      blue:
+        condition: service_started
+      green:
+        condition: service_started
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Prometheus — Metrics Collection
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--web.enable-lifecycle"
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Grafana — Metrics Visualization
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin123}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=${GRAFANA_ROOT_URL:-http://localhost:3000}
+      - GF_INSTALL_PLUGINS=${GRAFANA_PLUGINS:-}
+      - GF_SECURITY_ALLOW_EMBEDDING=true
+      - GF_SECURITY_COOKIE_SAMESITE=none
+      - GF_AUTH_ANONYMOUS_ENABLED=${GF_AUTH_ANONYMOUS_ENABLED:-false}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Jenkins — Real CI/CD Pipeline Server
+  # ---------------------------------------------------------------------------
+  jenkins:
+    image: jenkins/jenkins:lts
+    container_name: jenkins-master
+    user: root
+    ports:
+      - "8085:8080"
+      - "50000:50000"
+    environment:
+      - JAVA_OPTS=-Djenkins.install.runSetupWizard=true
+    volumes:
+      - jenkins-data:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/workspace:ro
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Nagios Core — Real Infrastructure & Service Monitor
+  # ---------------------------------------------------------------------------
+  nagios:
+    image: jasonrivers/nagios:latest
+    container_name: nagios-core
+    ports:
+      - "8089:80"
+    environment:
+      - NAGIOSADMIN_USER=${NAGIOS_ADMIN_USER:-nagiosadmin}
+      - NAGIOSADMIN_PASS=${NAGIOS_ADMIN_PASSWORD:-nagios}
+    volumes:
+      - ./nagios/config/nagios.cfg:/opt/nagios/etc/conf.d/bluegreen.cfg:ro
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Ansible Runner Image (Run ad-hoc & playbooks on Linux control node)
+  # ---------------------------------------------------------------------------
+  ansible:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.ansible
+    image: forkline-ansible:latest
+    container_name: ansible-runner
+    profiles: ["tools"]
+    volumes:
+      - ./:/workspace
+    networks:
+      - app-network
+
+  # ---------------------------------------------------------------------------
+  # Node Exporter — Host-level Metrics
+  # ---------------------------------------------------------------------------
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    profiles: ["linux-metrics"]
+    ports:
+      - "9100:9100"
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # cAdvisor — Container-level Metrics (Linux hosts)
+  # ---------------------------------------------------------------------------
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    profiles: ["linux-metrics"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - app-network
+    restart: unless-stopped
+    privileged: true
+
+  # ---------------------------------------------------------------------------
+  # Blue-Green Release Platform Console
+  # ---------------------------------------------------------------------------
+  release-platform:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: release-platform
+    profiles: ["platform"]
+    working_dir: /app
+    command: ["python", "dashboard/app.py"]
+    ports:
+      - "8090:8090"
+      - "8095:8095"
+    environment:
+      - BLUE_URL=http://blue:8000
+      - GREEN_URL=http://green:8000
+    networks:
+      - app-network
+    restart: unless-stopped
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  app-network:
+    driver: bridge
+    name: blue-green-network
+
+# =============================================================================
+# Volumes — Persistent data
+# =============================================================================
+volumes:
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
+  jenkins-data:
+    driver: local

@@ -1,0 +1,56 @@
+# =============================================================================
+# AWS EC2 Dynamic Inventory Configuration
+# =============================================================================
+# Uses the amazon.aws.aws_ec2 inventory plugin to automatically discover
+# EC2 instances based on tags and regions.
+#
+# Requirements:
+#   - ansible collection: amazon.aws
+#   - boto3 and botocore Python packages
+#   - AWS credentials configured (env vars, IAM role, or ~/.aws/credentials)
+# =============================================================================
+plugin: amazon.aws.aws_ec2
+
+# AWS regions to scan for instances
+regions:
+  - us-east-1
+  - us-west-2
+
+# Only discover running instances tagged for this project
+filters:
+  tag:Project:
+    - blue-green-deploy
+  instance-state-name:
+    - running
+
+# Group instances by their Environment tag value
+# e.g., tag_Environment_production, tag_Environment_staging
+keyed_groups:
+  - key: tags.Environment
+    prefix: env
+    separator: "_"
+  - key: tags.Role
+    prefix: role
+    separator: "_"
+  - key: placement.availability_zone
+    prefix: az
+    separator: "_"
+
+# Build host variables from instance attributes
+compose:
+  ansible_host: public_ip_address | default(private_ip_address, true)
+  ansible_user: "'ec2-user'"
+  instance_id: instance_id
+  instance_type: instance_type
+  availability_zone: placement.availability_zone
+
+# Use instance Name tag as the inventory hostname
+hostnames:
+  - tag:Name
+  - instance-id
+
+# Cache settings for performance
+cache: true
+cache_plugin: jsonfile
+cache_connection: /tmp/aws_ec2_inventory_cache
+cache_timeout: 300

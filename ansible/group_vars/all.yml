@@ -1,0 +1,60 @@
+# =============================================================================
+# Group Variables - All Hosts
+# =============================================================================
+# Common variables shared across every host in the inventory.
+# Override per-group or per-host as needed.
+# =============================================================================
+
+# --- Application Settings ---------------------------------------------------
+app_name: blue-green-app
+app_version: "latest"
+deploy_env: staging
+
+# --- Docker Compose ----------------------------------------------------------
+docker_compose_version: "2.24.5"
+
+# --- Port Configuration -----------------------------------------------------
+# Blue and Green application container ports
+app_port_blue: 8001
+app_port_green: 8002
+
+# Nginx reverse proxy port
+nginx_port: 80
+
+# Monitoring stack ports
+prometheus_port: 9090
+grafana_port: 3000
+node_exporter_port: 9100
+cadvisor_port: 8080
+
+# --- Container Registry ------------------------------------------------------
+# Replace with your actual ECR registry URI
+ecr_registry: "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+ecr_repository: "{{ ecr_registry }}/{{ app_name }}"
+
+# --- Active Environment ------------------------------------------------------
+# Which environment is currently receiving production traffic
+# Valid values: blue, green
+active_env: blue
+
+# --- Directory Structure -----------------------------------------------------
+app_base_dir: /opt/{{ app_name }}
+app_config_dir: "{{ app_base_dir }}/config"
+app_data_dir: "{{ app_base_dir }}/data"
+app_logs_dir: "{{ app_base_dir }}/logs"
+nginx_config_dir: "{{ app_base_dir }}/nginx"
+monitoring_dir: "{{ app_base_dir }}/monitoring"
+prometheus_config_dir: "{{ monitoring_dir }}/prometheus"
+grafana_data_dir: "{{ monitoring_dir }}/grafana"
+
+# --- Health Check Settings ---------------------------------------------------
+health_check_path: /health
+health_check_retries: 5
+health_check_delay: 10
+health_check_timeout: 5
+
+# --- System Settings ---------------------------------------------------------
+timezone: UTC
+
+# --- Deployment Tracking -----------------------------------------------------
+deployment_log_file: "{{ app_base_dir }}/deployment.log"

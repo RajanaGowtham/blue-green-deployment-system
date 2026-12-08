@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ app_name }} — {{ environment | upper }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/glass.css') }}">
+</head>
+<body data-env="{{ environment }}">
+  <header class="node-header">
+    <div class="header-brand">
+      <span>{{ app_name }}</span>
+      <span class="env-pill env-badge-{{ environment }}">{{ environment | upper }} NODE</span>
+    </div>
+    <a class="glass-btn glass-btn--blue" href="{{ control_plane_url }}" target="_blank" rel="noopener">
+      Open Release Console :8090
+    </a>
+  </header>
+
+  <main class="node-shell">
+    <section class="kpi-grid">
+      <article class="card">
+        <div class="kpi-label">Version</div>
+        <div class="kpi-value" id="version">{{ version }}</div>
+        <div class="kpi-meta">Immutable release tag</div>
+      </article>
+      <article class="card">
+        <div class="kpi-label">Environment</div>
+        <div class="kpi-value" id="env">{{ environment | upper }}</div>
+        <div class="kpi-meta">Port {{ port }}</div>
+      </article>
+      <article class="card">
+        <div class="kpi-label">Health Probe</div>
+        <div class="kpi-value" id="health-status">
+          {% if failure_mode %}
+            <span class="status-unhealthy">UNHEALTHY</span>
+          {% else %}
+            <span class="status-healthy">HEALTHY</span>
+          {% endif %}
+        </div>
+        <div class="kpi-meta">GET /health status</div>
+      </article>
+      <article class="card">
+        <div class="kpi-label">Uptime</div>
+        <div class="kpi-value" id="uptime">0s</div>
+        <div class="kpi-meta">Avg/P95: <span id="avg-lat">0ms / 0ms</span></div>
+      </article>
+    </section>
+
+    <section class="main-grid">
+      <article class="card">
+        <div class="kpi-label" style="margin-bottom:10px;">Deployment Info (Requests: <span id="req-total">0</span>)</div>
+        <table class="meta-table">
+          <tr><td>Deployed At</td><td id="deploy-ts">{{ deployment_timestamp }}</td></tr>
+          <tr><td>Git Commit</td><td id="git-commit">{{ git_commit }}</td></tr>
+          <tr><td>Build Date</td><td id="build-date">{{ deployment_timestamp }}</td></tr>
+          <tr><td>Metrics</td><td><a href="/metrics" style="color:#38bdf8;">/metrics</a></td></tr>
+        </table>
+      </article>
+
+      <article class="card">
+        <div class="kpi-label" style="margin-bottom:10px;">Node Fault Controls</div>
+        <div class="btn-grid">
+          <button class="glass-btn glass-btn--danger" onclick="simulateFailure()">Simulate Failure</button>
+          <button class="glass-btn glass-btn--green" onclick="simulateRecovery()">Simulate Recovery</button>
+          <button class="glass-btn glass-btn--blue" onclick="injectLatency(350)">Inject +350ms</button>
+          <button class="glass-btn" onclick="resetNodeTelemetry()">Clear &amp; Reset</button>
+        </div>
+        <div id="sim-feedback" class="sim-feedback">Node operating nominally.</div>
+      </article>
+    </section>
+
+    <section class="card">
+      <div class="kpi-label" style="margin-bottom:10px;">Recent HTTP Traces</div>
+      <div id="trace-list" class="trace-list"></div>
+    </section>
+  </main>
+
+  <footer class="node-footer">
+    <span>{{ app_name }} v{{ version }} &bull; {{ environment | upper }}</span>
+    <span><a href="/health" style="color:#94a3b8;">/health</a> &bull; <a href="/version" style="color:#94a3b8;">/version</a> &bull; <a href="/metrics" style="color:#94a3b8;">/metrics</a></span>
+  </footer>
+
+  <script src="{{ url_for('static', filename='js/node.js') }}"></script>
+</body>
+</html>

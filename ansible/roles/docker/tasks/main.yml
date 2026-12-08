@@ -1,0 +1,145 @@
+# =============================================================================
+# Role: docker - Docker Installation & Configuration
+# =============================================================================
+# Installs Docker Engine and Docker Compose plugin on Amazon Linux 2023,
+# configures the Docker daemon for production, and verifies the installation.
+# =============================================================================
+---
+- name: Install Docker on Amazon Linux 2023
+  become: true
+  ansible.builtin.dnf:
+    name:
+      - docker
+    state: present
+  tags:
+    - docker
+    - install
+
+- name: Create Docker daemon configuration directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+  tags:
+    - docker
+    - config
+
+- name: Configure Docker daemon for production
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "50m",
+          "max-file": "3"
+        },
+        "storage-driver": "overlay2",
+        "live-restore": true,
+        "default-ulimits": {
+          "nofile": {
+            "Name": "nofile",
+            "Hard": 65536,
+            "Soft": 65536
+          }
+        },
+        "metrics-addr": "0.0.0.0:9323",
+        "experimental": false
+      }
+  notify: Restart Docker
+  tags:
+    - docker
+    - config
+
+- name: Start and enable Docker service
+  become: true
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+    daemon_reload: true
+  tags:
+    - docker
+    - service
+
+- name: Add ec2-user to docker group
+  become: true
+  ansible.builtin.user:
+    name: ec2-user
+    groups: docker
+    append: true
+  tags:
+    - docker
+    - config
+
+- name: Create Docker Compose plugin directory
+  become: true
+  ansible.builtin.file:
+    path: /usr/local/lib/docker/cli-plugins
+    state: directory
+    mode: "0755"
+  tags:
+    - docker
+    - compose
+
+- name: Download Docker Compose plugin
+  become: true
+  ansible.builtin.get_url:
+    url: "https://github.com/docker/compose/releases/download/v{{ docker_compose_version }}/docker-compose-linux-x86_64"
+    dest: /usr/local/lib/docker/cli-plugins/docker-compose
+    mode: "0755"
+    timeout: 60
+  tags:
+    - docker
+    - compose
+
+- name: Create docker-compose symlink for backward compatibility
+  become: true
+  ansible.builtin.file:
+    src: /usr/local/lib/docker/cli-plugins/docker-compose
+    dest: /usr/local/bin/docker-compose
+    state: link
+  tags:
+    - docker
+    - compose
+
+- name: Verify Docker installation
+  ansible.builtin.command: docker --version
+  register: docker_version_output
+  changed_when: false
+  tags:
+    - docker
+    - verify
+
+- name: Display Docker version
+  ansible.builtin.debug:
+    msg: "Docker installed: {{ docker_version_output.stdout }}"
+  tags:
+    - docker
+    - verify
+
+- name: Verify Docker Compose installation
+  ansible.builtin.command: docker compose version
+  register: compose_version_output
+  changed_when: false
+  tags:
+    - docker
+    - verify
+
+- name: Display Docker Compose version
+  ansible.builtin.debug:
+    msg: "Docker Compose installed: {{ compose_version_output.stdout }}"
+  tags:
+    - docker
+    - verify
+
+- name: Verify Docker service is running
+  ansible.builtin.command: docker info
+  register: docker_info_output
+  changed_when: false
+  tags:
+    - docker
+    - verify

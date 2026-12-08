@@ -1,0 +1,146 @@
+# =============================================================================
+# Role: common - Server Preparation
+# =============================================================================
+# Prepares Amazon Linux 2023 servers with required packages, directories,
+# timezone, firewall rules, and kernel tuning for production workloads.
+# =============================================================================
+---
+- name: Update all system packages
+  become: true
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest
+    update_cache: true
+  tags:
+    - common
+    - packages
+
+- name: Install common packages
+  become: true
+  ansible.builtin.dnf:
+    name:
+      - git
+      - curl
+      - wget
+      - jq
+      - unzip
+      - python3
+      - python3-pip
+      - tar
+      - gzip
+      - htop
+      - nmap-ncat
+      - bind-utils
+    state: present
+  tags:
+    - common
+    - packages
+
+- name: Install Python packages for Ansible modules
+  become: true
+  ansible.builtin.pip:
+    name:
+      - boto3
+      - botocore
+      - docker
+    state: present
+    executable: pip3
+  tags:
+    - common
+    - packages
+
+- name: Set system timezone
+  become: true
+  ansible.builtin.timezone:
+    name: "{{ timezone }}"
+  tags:
+    - common
+    - timezone
+
+- name: Create application directory structure
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  loop:
+    - "{{ app_base_dir }}"
+    - "{{ app_config_dir }}"
+    - "{{ app_data_dir }}"
+    - "{{ app_logs_dir }}"
+    - "{{ nginx_config_dir }}"
+    - "{{ monitoring_dir }}"
+    - "{{ prometheus_config_dir }}"
+    - "{{ grafana_data_dir }}"
+  tags:
+    - common
+    - directories
+
+- name: Create Ansible log directory
+  become: true
+  ansible.builtin.file:
+    path: /var/log/ansible
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  tags:
+    - common
+    - directories
+
+- name: Configure sysctl parameters for production
+  become: true
+  ansible.builtin.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_set: true
+    state: present
+    reload: true
+  loop:
+    # Increase max open file descriptors
+    - { key: "fs.file-max", value: "65536" }
+    # Network performance tuning
+    - { key: "net.core.somaxconn", value: "65535" }
+    - { key: "net.core.netdev_max_backlog", value: "65535" }
+    - { key: "net.ipv4.tcp_max_syn_backlog", value: "65535" }
+    # Enable TCP keepalive
+    - { key: "net.ipv4.tcp_keepalive_time", value: "600" }
+    - { key: "net.ipv4.tcp_keepalive_intvl", value: "60" }
+    - { key: "net.ipv4.tcp_keepalive_probes", value: "3" }
+    # Reuse TIME_WAIT sockets
+    - { key: "net.ipv4.tcp_tw_reuse", value: "1" }
+    # Virtual memory tuning
+    - { key: "vm.swappiness", value: "10" }
+    - { key: "vm.overcommit_memory", value: "1" }
+  tags:
+    - common
+    - sysctl
+
+- name: Set open file limits for ec2-user
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/security/limits.d/99-app-limits.conf
+    line: "{{ item }}"
+    create: true
+    mode: "0644"
+  loop:
+    - "ec2-user soft nofile 65536"
+    - "ec2-user hard nofile 65536"
+    - "ec2-user soft nproc 65536"
+    - "ec2-user hard nproc 65536"
+  tags:
+    - common
+    - limits
+
+- name: Ensure firewalld is stopped (security groups handle this in AWS)
+  become: true
+  ansible.builtin.systemd:
+    name: firewalld
+    state: stopped
+    enabled: false
+  failed_when: false
+  tags:
+    - common
+    - firewall

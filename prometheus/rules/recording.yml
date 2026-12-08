@@ -1,0 +1,94 @@
+# =============================================================================
+# Prometheus Recording Rules - Blue-Green Deployment Platform
+# =============================================================================
+# Pre-computed expressions for dashboard efficiency. These rules reduce query
+# load on Prometheus by pre-aggregating commonly used metrics.
+# =============================================================================
+
+groups:
+  # ---------------------------------------------------------------------------
+  # HTTP Request Recording Rules
+  # ---------------------------------------------------------------------------
+  - name: http_request_recording_rules
+    interval: 15s
+    rules:
+      # Per-job HTTP request rate over 5 minutes
+      - record: job:http_requests_total:rate5m
+        expr: sum by (job) (rate(http_requests_total[5m]))
+
+      # Per-job average HTTP request duration over 5 minutes
+      - record: job:http_request_duration_seconds:avg5m
+        expr: >
+          sum by (job) (rate(http_request_duration_seconds_sum[5m]))
+          /
+          sum by (job) (rate(http_request_duration_seconds_count[5m]))
+
+      # Per-job HTTP error rate (5xx) over 5 minutes
+      - record: job:http_requests_errors:rate5m
+        expr: sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))
+
+      # Per-job HTTP error ratio over 5 minutes
+      - record: job:http_requests_error_ratio:rate5m
+        expr: >
+          sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          sum by (job) (rate(http_requests_total[5m]))
+
+      # Per-job, per-status-code request rate over 5 minutes
+      - record: job_status:http_requests_total:rate5m
+        expr: sum by (job, status) (rate(http_requests_total[5m]))
+
+      # Per-job, per-endpoint request rate over 5 minutes
+      - record: job_endpoint:http_requests_total:rate5m
+        expr: sum by (job, endpoint) (rate(http_requests_total[5m]))
+
+  # ---------------------------------------------------------------------------
+  # Node / Infrastructure Recording Rules
+  # ---------------------------------------------------------------------------
+  - name: node_recording_rules
+    interval: 15s
+    rules:
+      # Per-instance CPU utilisation rate over 5 minutes (fraction busy)
+      - record: instance:node_cpu_utilisation:rate5m
+        expr: >
+          1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))
+
+      # Per-instance memory utilisation ratio
+      - record: instance:node_memory_utilisation:ratio
+        expr: >
+          1 - (
+            node_memory_MemAvailable_bytes
+            /
+            node_memory_MemTotal_bytes
+          )
+
+      # Per-instance disk utilisation ratio (non-tmpfs, non-overlay)
+      - record: instance:node_disk_utilisation:ratio
+        expr: >
+          1 - (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}
+            /
+            node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}
+          )
+
+      # Per-instance network receive rate (bytes/sec)
+      - record: instance:node_network_receive_bytes:rate5m
+        expr: sum by (instance) (rate(node_network_receive_bytes_total[5m]))
+
+      # Per-instance network transmit rate (bytes/sec)
+      - record: instance:node_network_transmit_bytes:rate5m
+        expr: sum by (instance) (rate(node_network_transmit_bytes_total[5m]))
+
+  # ---------------------------------------------------------------------------
+  # Container Recording Rules
+  # ---------------------------------------------------------------------------
+  - name: container_recording_rules
+    interval: 15s
+    rules:
+      # Per-container CPU usage rate
+      - record: container:cpu_usage_seconds:rate5m
+        expr: sum by (name) (rate(container_cpu_usage_seconds_total[5m]))
+
+      # Per-container memory usage in bytes
+      - record: container:memory_usage_bytes:current
+        expr: sum by (name) (container_memory_usage_bytes)

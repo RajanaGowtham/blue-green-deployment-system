@@ -1,0 +1,20 @@
+# =============================================================================
+# Grafana Dashboard Provisioning Configuration
+# =============================================================================
+# Tells Grafana where to find dashboard JSON files and how to load them.
+# =============================================================================
+
+apiVersion: 1
+
+providers:
+  - name: 'Blue-Green Platform Dashboards'
+    orgId: 1
+    folder: 'Blue-Green Deployment'
+    folderUid: 'blue-green-folder'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

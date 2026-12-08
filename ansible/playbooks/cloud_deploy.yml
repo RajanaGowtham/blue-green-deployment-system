@@ -1,0 +1,52 @@
+---
+- name: Cloud Blue-Green Deploy & Verification
+  hosts: localhost
+  connection: local
+  gather_facts: no
+  vars:
+    app_dir: /opt/cloud-release-platform
+    deploy_env: blue
+    app_version: "1.0.0"
+
+  tasks:
+    - name: Ensure cloud release directory exists
+      file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Launch Cloud Blue & Green Application Instances
+      command: docker compose up -d --build blue green nginx
+      args:
+        chdir: "{{ app_dir }}"
+
+    - name: Verify Blue Instance Health
+      uri:
+        url: "http://localhost:8001/health"
+        status_code: 200
+        return_content: yes
+      register: blue_res
+      until: blue_res.status == 200
+      retries: 10
+      delay: 3
+
+    - name: Verify Green Instance Health
+      uri:
+        url: "http://localhost:8002/health"
+        status_code: 200
+        return_content: yes
+      register: green_res
+      until: green_res.status == 200
+      retries: 10
+      delay: 3
+
+    - name: Verify Cloud Nginx Reverse Proxy Ingress (Port 80)
+      uri:
+        url: "http://localhost/health"
+        status_code: 200
+        return_content: yes
+      register: ingress_res
+
+    - name: Report Cloud Deployment Summary
+      debug:
+        msg: "Cloud Blue-Green Deployment Active. Nginx Ingress HTTP 200 OK."

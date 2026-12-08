@@ -1,0 +1,154 @@
+# =============================================================================
+# Prometheus Alert Rules - Blue-Green Deployment Platform
+# =============================================================================
+# Defines alerting rules for infrastructure health, application performance,
+# and deployment status monitoring.
+# =============================================================================
+
+groups:
+  # ---------------------------------------------------------------------------
+  # Infrastructure Alerts
+  # ---------------------------------------------------------------------------
+  - name: infrastructure_alerts
+    rules:
+      - alert: HighCPUUsage
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "High CPU usage detected on {{ $labels.instance }}"
+          description: "CPU usage has been above 80% for more than 5 minutes. Current value: {{ $value | printf \"%.1f\" }}%"
+          runbook_url: "https://wiki.internal/runbooks/high-cpu"
+
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "High memory usage detected on {{ $labels.instance }}"
+          description: "Memory usage has been above 85% for more than 5 minutes. Current value: {{ $value | printf \"%.1f\" }}%"
+          runbook_url: "https://wiki.internal/runbooks/high-memory"
+
+      - alert: DiskSpaceRunningLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) * 100 < 15
+        for: 5m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Disk space running low on {{ $labels.instance }} ({{ $labels.mountpoint }})"
+          description: "Less than 15% disk space remaining on {{ $labels.mountpoint }}. Available: {{ $value | printf \"%.1f\" }}%"
+          runbook_url: "https://wiki.internal/runbooks/low-disk"
+
+  # ---------------------------------------------------------------------------
+  # Application Alerts
+  # ---------------------------------------------------------------------------
+  - name: application_alerts
+    rules:
+      - alert: AppDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: application
+        annotations:
+          summary: "Application instance {{ $labels.instance }} is down"
+          description: "The target {{ $labels.job }}/{{ $labels.instance }} has been unreachable for more than 1 minute."
+          runbook_url: "https://wiki.internal/runbooks/app-down"
+
+      - alert: HighErrorRate
+        expr: >
+          (
+            sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))
+            /
+            sum by (job) (rate(http_requests_total[5m]))
+          ) * 100 > 5
+        for: 5m
+        labels:
+          severity: critical
+          category: application
+        annotations:
+          summary: "High HTTP error rate for {{ $labels.job }}"
+          description: "More than 5% of HTTP requests are returning 5xx errors for {{ $labels.job }}. Current error rate: {{ $value | printf \"%.2f\" }}%"
+          runbook_url: "https://wiki.internal/runbooks/high-error-rate"
+
+      - alert: HighResponseTime
+        expr: >
+          avg by (job) (rate(http_request_duration_seconds_sum[5m]) / rate(http_request_duration_seconds_count[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+          category: application
+        annotations:
+          summary: "High average response time for {{ $labels.job }}"
+          description: "Average response time has exceeded 2 seconds for more than 5 minutes. Current value: {{ $value | printf \"%.2f\" }}s"
+          runbook_url: "https://wiki.internal/runbooks/high-response-time"
+
+  # ---------------------------------------------------------------------------
+  # Container Alerts
+  # ---------------------------------------------------------------------------
+  - name: container_alerts
+    rules:
+      - alert: ContainerDown
+        expr: time() - container_last_seen > 60
+        for: 1m
+        labels:
+          severity: critical
+          category: container
+        annotations:
+          summary: "Container {{ $labels.name }} has not been seen for over 60 seconds"
+          description: "Container {{ $labels.name }} on {{ $labels.instance }} was last seen {{ $value | printf \"%.0f\" }} seconds ago."
+          runbook_url: "https://wiki.internal/runbooks/container-down"
+
+  # ---------------------------------------------------------------------------
+  # Deployment Alerts
+  # ---------------------------------------------------------------------------
+  - name: deployment_alerts
+    rules:
+      - alert: BlueEnvironmentDown
+        expr: up{job="blue-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: deployment
+          environment: blue
+        annotations:
+          summary: "Blue environment is down"
+          description: "The Blue application environment has been unreachable for more than 1 minute. Verify the blue container is running and healthy."
+          runbook_url: "https://wiki.internal/runbooks/blue-env-down"
+
+      - alert: GreenEnvironmentDown
+        expr: up{job="green-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: deployment
+          environment: green
+        annotations:
+          summary: "Green environment is down"
+          description: "The Green application environment has been unreachable for more than 1 minute. Verify the green container is running and healthy."
+          runbook_url: "https://wiki.internal/runbooks/green-env-down"
+
+      - alert: DeploymentFailed
+        expr: >
+          (
+            up{job="blue-app"} == 0 and up{job="green-app"} == 0
+          )
+          or
+          (
+            sum by (job) (rate(http_requests_total{status=~"5.."}[2m]))
+            /
+            sum by (job) (rate(http_requests_total[2m]))
+          ) > 0.5
+        for: 2m
+        labels:
+          severity: critical
+          category: deployment
+        annotations:
+          summary: "Deployment failure detected"
+          description: "Both environments are down or error rate exceeds 50%. Immediate investigation and potential rollback required."
+          runbook_url: "https://wiki.internal/runbooks/deployment-failed"

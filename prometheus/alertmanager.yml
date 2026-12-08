@@ -1,0 +1,110 @@
+# =============================================================================
+# Alertmanager Configuration - Blue-Green Deployment Platform
+# =============================================================================
+# Routes alerts from Prometheus to notification channels. Configured with
+# a default webhook receiver and severity-based routing.
+# =============================================================================
+
+global:
+  resolve_timeout: 5m
+  # SMTP settings (uncomment and configure for email notifications)
+  # smtp_smarthost: 'smtp.example.com:587'
+  # smtp_from: 'alertmanager@example.com'
+  # smtp_auth_username: 'alertmanager@example.com'
+  # smtp_auth_password: '<smtp-password>'
+  # smtp_require_tls: true
+
+# -----------------------------------------------------------------------------
+# Notification Templates
+# -----------------------------------------------------------------------------
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# -----------------------------------------------------------------------------
+# Routing Tree
+# -----------------------------------------------------------------------------
+route:
+  # Default receiver for all alerts
+  receiver: 'default-webhook'
+
+  # Group alerts by these labels to reduce notification noise
+  group_by: ['alertname', 'severity', 'category']
+
+  # Wait before sending the initial notification for a group
+  group_wait: 30s
+
+  # Wait before sending notifications about new alerts in an existing group
+  group_interval: 5m
+
+  # Wait before re-sending a notification for an already-firing alert
+  repeat_interval: 4h
+
+  # Child routes for severity-based routing
+  routes:
+    # Critical alerts get shorter intervals
+    - match:
+        severity: critical
+      receiver: 'critical-webhook'
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 1h
+      continue: false
+
+    # Deployment-specific alerts
+    - match:
+        category: deployment
+      receiver: 'deployment-webhook'
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 30m
+      continue: false
+
+    # Warning-level alerts
+    - match:
+        severity: warning
+      receiver: 'default-webhook'
+      group_wait: 30s
+      repeat_interval: 4h
+      continue: false
+
+# -----------------------------------------------------------------------------
+# Receivers
+# -----------------------------------------------------------------------------
+receivers:
+  - name: 'default-webhook'
+    webhook_configs:
+      - url: 'http://deployment-controller:5000/webhooks/alerts'
+        send_resolved: true
+        max_alerts: 10
+
+  - name: 'critical-webhook'
+    webhook_configs:
+      - url: 'http://deployment-controller:5000/webhooks/alerts/critical'
+        send_resolved: true
+        max_alerts: 5
+
+  - name: 'deployment-webhook'
+    webhook_configs:
+      - url: 'http://deployment-controller:5000/webhooks/alerts/deployment'
+        send_resolved: true
+        max_alerts: 5
+
+# -----------------------------------------------------------------------------
+# Inhibition Rules
+# -----------------------------------------------------------------------------
+# Prevent lower-severity alerts from firing when higher-severity alerts
+# are already active for the same alertname/instance.
+inhibit_rules:
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'instance']
+
+  # If both environments are down (DeploymentFailed), suppress individual
+  # environment-down alerts to reduce noise.
+  - source_match:
+      alertname: 'DeploymentFailed'
+    target_match_re:
+      alertname: '(BlueEnvironmentDown|GreenEnvironmentDown)'
+    equal: ['category']

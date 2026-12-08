@@ -1,0 +1,16 @@
+################################################################################
+# Dev Environment - Example Variable Values
+#
+# Copy this file to terraform.tfvars and update the values:
+#   cp terraform.tfvars.example terraform.tfvars
+#
+# IMPORTANT: Never commit terraform.tfvars to version control.
+################################################################################
+
+aws_region       = "us-east-1"
+project_name     = "cloud-release-platform"
+environment      = "dev"
+key_pair_name    = "my-dev-keypair"       # Replace with your EC2 key pair name
+admin_cidr_block = "0.0.0.0/0"           # Replace with your IP: "203.0.113.10/32"
+instance_type    = "t3.medium"
+vpc_cidr         = "10.0.0.0/16"

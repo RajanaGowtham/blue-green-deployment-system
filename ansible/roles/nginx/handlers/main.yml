@@ -1,0 +1,7 @@
+# =============================================================================
+# Role: nginx - Handlers
+# =============================================================================
+---
+- name: Reload Nginx
+  ansible.builtin.command: docker exec nginx-proxy nginx -s reload
+  failed_when: false

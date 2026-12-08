@@ -1,0 +1,82 @@
+# =============================================================================
+# Dockerfile.blue — Blue environment variant
+# =============================================================================
+# Extends the base Dockerfile with blue-specific environment defaults.
+#
+# Build:  docker build -f docker/Dockerfile.blue -t cloud-release-platform:blue .
+# =============================================================================
+
+FROM python:3.11-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /build
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends build-essential curl && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# ---------------------------------------------------------------------------
+# Production stage — Blue environment
+# ---------------------------------------------------------------------------
+FROM python:3.11-slim AS production
+
+LABEL maintainer="devops-team@cloud-release-platform.io" \
+      version="1.0.0" \
+      description="Cloud Release Platform — Blue Environment" \
+      environment="blue"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends curl && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+RUN groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid appuser --shell /bin/bash --create-home appuser
+
+WORKDIR /app
+
+COPY app/ ./app/
+COPY docker/docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
+RUN chmod +x /usr/local/bin/docker-healthcheck.sh
+RUN chown -R appuser:appuser /app
+
+# Blue-specific environment defaults
+ENV APP_ENV=blue \
+    APP_VERSION=1.0.0 \
+    GIT_COMMIT=unknown \
+    PORT=8000 \
+    LOG_LEVEL=INFO \
+    GUNICORN_WORKERS=2 \
+    GUNICORN_THREADS=4 \
+    GUNICORN_TIMEOUT=120
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD ["/usr/local/bin/docker-healthcheck.sh"]
+
+USER appuser
+
+CMD ["gunicorn", \
+     "--bind", "0.0.0.0:8000", \
+     "--workers", "2", \
+     "--threads", "4", \
+     "--timeout", "120", \
+     "--access-logfile", "-", \
+     "--error-logfile", "-", \
+     "--log-level", "info", \
+     "app.wsgi:app"]
